@@ -1,0 +1,10 @@
+# vscode
+.trunk
+.vscode
+
+# MacOS files
+**/.DS_Store
+**/.idea
+
+*.tar
+config/*
