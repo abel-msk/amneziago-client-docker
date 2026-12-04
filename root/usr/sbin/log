@@ -43,7 +43,7 @@ do
     if [ $level -gt $threshold ]
     then
         timestamp=$(date +"%Y-%m-%d %T")
-        printf "[$timestamp $label] [%-10s] $msg\n" "${app:0:10}" >> /var/log/main.log
+        printf '[%s %s] [%-10s] %s\n' "$timestamp" "$label" "${app:0:10}" "$msg" >> /var/log/main.log
     fi
 
     # Backwards compability

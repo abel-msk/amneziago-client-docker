@@ -1,4 +1,5 @@
 #!/bin/sh
+var INTERFACE_IP "0.0.0.0"
 
 if [ ! -z "$(var HOST_IP)" ]
 then
@@ -6,7 +7,7 @@ then
     if ! expr "$(var HOST_IP)" : '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null
     then
         log -e "HOST_IP has incorrect format."
-        exit 1;
+        exit 1
     fi
 
     log -d "HOST_IP is $(var HOST_IP)."
@@ -27,7 +28,7 @@ then
     if ! expr "$(var NETWORK)" : '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.0$' >/dev/null
     then
         log -e "NETWORK has incorrect format."
-        exit 1;
+        exit 1
     fi
     
     log -d "NETWORK is $(var NETWORK).";
@@ -36,4 +37,11 @@ else
     var -d NETWORK
 fi
 
-exit 0;
+chmod +x /app/awg/set_filter.sh
+chmod +x /app/awg/tunnel.sh
+
+log -i "Init firewall";
+/app/awg/set_filter.sh INIT || exit 1
+
+
+exit 0

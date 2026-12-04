@@ -5,9 +5,11 @@ LABEL maintainer="artem.belyaev@gmail.com"
 WORKDIR /app
 
 RUN  apk add --update --no-cache libarchive-tools tinyproxy supervisor flock util-linux 
-RUN  apk add --no-cache iftop vnstat 
+RUN  apk add --no-cache iftop vnstat tcpdump
+RUN apk add --no-cache microsocks telemt --repository=http://dl-cdn.alpinelinux.org/alpine/edge/testing/
 
 EXPOSE 8888
+EXPOSE 1080
 
 COPY root /
 

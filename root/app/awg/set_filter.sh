@@ -1,44 +1,66 @@
 #!/bin/sh
+set -e
 
-INT_NAME=$(var INT_NAME)
-REMOTE_IP=$(var REMOTE_IP)
-REMOTE_PORT=$(var REMOTE_PORT)
-NETWORK=$(var NETWORK) 
+ensure_rule() {
+    iptables -w -C "$@" 2>/dev/null || iptables -w -A "$@"
+}
 
-if [ ! -z "$INT_NAME" ]; then
-    if [ $1 == "UP" ]; then
-        iptables -A INPUT -i lo -j ACCEPT
-        iptables -A OUTPUT -o lo -j ACCEPT
+case "$1" in
+    INIT)
+        ensure_rule INPUT -i lo -j ACCEPT
+        ensure_rule OUTPUT -o lo -j ACCEPT
+        ensure_rule INPUT -i eth0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+        ensure_rule OUTPUT -o eth0 -j ACCEPT
+        ensure_rule INPUT -i eth0 -m conntrack --ctstate INVALID -j DROP
 
-        iptables -D INPUT -i eth0 -j ACCEPT
-        iptables -I INPUT -i eth0 -m conntrack --ctstate RELATED,ESTABLISHED  -j ACCEPT
-        iptables -A OUTPUT -o eth0 -j ACCEPT
+        network=$(var NETWORK || :)
+        if [ -n "$network" ]; then
+            ensure_rule INPUT -i eth0 -p tcp -s "$network/24" -m conntrack --ctstate NEW -j ACCEPT
+        fi
 
-        iptables -A INPUT -i eth0 -m conntrack --ctstate INVALID -j DROP
-        iptables -P OUTPUT DROP
+        iptables -w -S AWG_INPUT >/dev/null 2>&1 || iptables -w -N AWG_INPUT
+        iptables -w -S AWG_OUTPUT >/dev/null 2>&1 || iptables -w -N AWG_OUTPUT
+        ensure_rule INPUT -j AWG_INPUT
+        ensure_rule OUTPUT -j AWG_OUTPUT
+        log -i "AWG firewall chains initialized."
+        ;;
+    UP|DOWN)
+        action=$1
+        interface=$2
+        [ -n "$interface" ] || exit 1
 
-        iptables -A INPUT -i eth0 -p tcp --dport 8888 -j ACCEPT
-        iptables -A INPUT -i eth0 -p tcp -s "${NETWORK}/24" -m conntrack --ctstate NEW,RELATED,ESTABLISHED -j ACCEPT
-        
-        iptables -A INPUT -p tcp -s "${REMOTE_IP}/32" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-        iptables -A OUTPUT -p tcp -d "${REMOTE_IP}/32" --dport  "${REMOTE_PORT}" -j ACCEPT
-        
-        iptables -I INPUT -i "$INT_NAME" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT       
-        iptables -I OUTPUT -o "$INT_NAME"  -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
+        if [ "$action" = UP ]; then
+            endpoints=$(awg show "$interface" endpoints) || exit 1
+        fi
 
-        NS=$(cat /etc/resolv.conf | grep "nameserver" | sed 's/nameserver \(.*\)/\1/g')
-        for s in $NS
-        do
-            iptables -A OUTPUT -d $s -j ACCEPT
-        done
-    else 
-        iptables -D INPUT -i eth0 -m conntrack --ctstate RELATED,ESTABLISHED  -j ACCEPT
-        iptables -I INPUT -i eth0 -j ACCEPT
+        if ! {
+            printf '%s\n' '*filter' '-F AWG_INPUT' '-F AWG_OUTPUT'
+            if [ "$action" = UP ]; then
+                printf '%s\n' \
+                    '-A AWG_INPUT -i eth0 -p tcp --dport 1080 -j ACCEPT' \
+                    '-A AWG_INPUT -i eth0 -p tcp --dport 8888 -j ACCEPT'
+                printf -- '-A AWG_INPUT -i %s -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n' "$interface"
+                printf -- '-A AWG_INPUT -i %s -j DROP\n' "$interface"
+                printf -- '-A AWG_OUTPUT -o %s -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT\n' "$interface"
 
-        iptables -D OUTPUT -p tcp -d "${REMOTE_IP}/32" --dport  "${REMOTE_PORT}" -j ACCEPT
-        iptables -D INPUT -p tcp -s "${REMOTE_IP}/32" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-
-        iptables -D INPUT -i "$INT_NAME" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEP        
-        iptables -D OUTPUT -o "$INT_NAME"  -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
-    fi
- fi
+                printf '%s\n' "$endpoints" | awk '
+                    $2 ~ /^[0-9.]+:[0-9]+$/ {
+                        split($2, endpoint, ":")
+                        printf "-A AWG_OUTPUT -p udp -d %s --dport %s -j ACCEPT\n", endpoint[1], endpoint[2]
+                    }
+                '
+                awk '
+                    $1 == "nameserver" && $2 ~ /^[0-9.]+$/ {
+                        printf "-A AWG_OUTPUT -d %s -j ACCEPT\n", $2
+                    }
+                ' /etc/resolv.conf
+            fi
+            printf '%s\n' COMMIT
+        } | iptables-restore -w --noflush; then
+            log -e "AWG firewall update failed for $interface ($action)."
+            exit 1
+        fi
+        log -i "AWG firewall updated for $interface ($action)."
+        ;;
+    *) exit 1 ;;
+esac
